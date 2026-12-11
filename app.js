@@ -769,13 +769,20 @@ function bindStatic() {
   // Fecha
   const fechaInput = document.getElementById("fecha");
   fechaInput.value = state.fecha;
+  let _fechaReqId = 0;
   fechaInput.addEventListener("change", async (e) => {
-    state.fecha = e.target.value;
+    const reqId = ++_fechaReqId;
+    const nuevaFecha = e.target.value;
+    state.fecha = nuevaFecha;
     state.cierreId = null;
     state.serverUpdatedAt = null;
     state.ingresos = [];
     state.gastos = [];
     state.sacos = [];
+    state.sacosTrigo = 0;
+    state.deteriorado = 0;
+    state.tickets = 0;
+    state.observacoes = "";
     state.transmittedAt = null;
     state.unlockUntil = 0;
     // Reset de tasas al default — si no, quedan pegadas las del día anterior
@@ -789,7 +796,8 @@ function bindStatic() {
     // 1. Intentar cargar draft local (puede ser un día que la cajera dejó a medias)
     //    No dejamos que el draft pise state.cajera (viene de localStorage y es
     //    la cajera del turno actual, no la que estaba activa en el draft viejo).
-    const draft = await loadDraft(state.fecha);
+    const draft = await loadDraft(nuevaFecha);
+    if (reqId !== _fechaReqId) return;
     if (draft) {
       const cajeraActual = state.cajera;
       Object.assign(state, draft);
@@ -797,7 +805,10 @@ function bindStatic() {
     }
 
     // 2. Si estamos online, chequear si ya hay cierre transmitido en la DB
-    if (navigator.onLine) await loadExistingCierre();
+    if (navigator.onLine) {
+      await loadExistingCierre();
+      if (reqId !== _fechaReqId) return;
+    }
 
     // 3. Garantizar que los presets (PIX, Dinheiro, Débito, Pago Móvil, Bs, USD)
     //    siempre estén visibles aunque no haya ni draft ni cierre en DB
@@ -944,6 +955,10 @@ function bindStatic() {
   const descartarBtn = document.getElementById("descartarBtn");
   if (descartarBtn) {
     descartarBtn.addEventListener("click", async () => {
+      if (isLocked()) {
+        toast("🔒 Este cierre ya está bloqueado");
+        return;
+      }
       if (!confirm("¿Descartar el borrador de " + state.fecha + "?\n\nSe borran solo los datos LOCALES no transmitidos. Los cierres ya cerrados en servidor no se tocan.")) return;
       await deleteDraft(state.fecha);
       // Resetear state de ingresos/gastos/tasas/campos
@@ -951,8 +966,13 @@ function bindStatic() {
       state.gastos = [];
       state.sacos = [];
       state.sacosTrigo = 0;
+      state.deteriorado = 0;
       state.tickets = 0;
       state.observacoes = "";
+      state.tasaBsRs  = tasaDefBs();
+      state.tasaUsdRs = tasaDefUsd();
+      state.tasaEditadaPor = null;
+      state.tasaEditadaAt = null;
       state.cierreId = null;
       state.serverUpdatedAt = null;
       state.transmittedAt = null;
@@ -961,6 +981,7 @@ function bindStatic() {
       if (navigator.onLine) await loadExistingCierre();
       // Asegurar presets visibles con monto 0
       ensureIngresosPresets();
+      aplicarTasaVigente();
       renderAll();
       applyLockState();
       toast("🗑 Borrador descartado — cargado de cero");
@@ -1169,6 +1190,13 @@ function openConfirmModal() {
     toast("⚠️ No hay datos para cerrar");
     return;
   }
+  // Validar que no haya gastos con monto > 0 sin descripción (evita descuadre entre dinheiro_rs y dia_gasto)
+  const gastoSinDesc = state.gastos.find(g => Number(g.monto) > 0 && !(g.descripcion || "").trim());
+  if (gastoSinDesc) {
+    document.getElementById("gastosList")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    alert("💸 FALTA DESCRIPCIÓN EN UN GASTO\n\nCargaste un gasto con monto pero sin descripción.\n\nEscribí qué se pagó (o borrá esa fila) y volvé a enviar.");
+    return;
+  }
   // 🌾 TRIGO OBLIGATORIO: sin sacos del día no se puede cerrar
   const { totalSacos } = calcSacos(state.sacos);
   if (!(totalSacos > 0)) {
@@ -1252,11 +1280,15 @@ async function enviarCierre(transmitir = true) {
 
     // Venta efectivo bruta (lo que la cajera cargó en "Total venta efectivo"/Dinheiro)
     const ventasEfectivoRs = getPreset('Dinheiro');
+    // Mismo filtro para gastosRs y paquete.gastos: evita descuadre entre dinheiro_rs y dia_gasto
+    const gastosValidos = state.gastos
+      .filter(g => (g.descripcion || "").trim() && Number(g.monto) > 0)
+      .map(g => ({ descripcion: g.descripcion.trim(), categoria: g.categoria, monto: Number(g.monto), moeda: g.moeda }));
     // Gastos en R$ del día (para derivar el "dinheiro_rs" legacy = efectivo que queda)
-    const gastosRs = state.gastos
+    const gastosRs = gastosValidos
       .filter(g => g.moeda === "R$")
-      .reduce((s, g) => s + (Number(g.monto) || 0), 0);
-    const dinheiroRsNeto = ventasEfectivoRs - gastosRs;
+      .reduce((s, g) => s + g.monto, 0);
+    const dinheiroRsNeto = Math.round((ventasEfectivoRs - gastosRs) * 100) / 100;
 
     const cierrePayload = {
       fecha: state.fecha,
@@ -1293,8 +1325,7 @@ async function enviarCierre(transmitir = true) {
       cierrePayload,
       extras: state.ingresos.filter(i => !i.preset && i.monto > 0)
         .map(i => ({ nombre: i.nombre, moeda: i.moeda, monto: i.monto })),
-      gastos: state.gastos.filter(g => g.descripcion && g.monto > 0)
-        .map(g => ({ descripcion: g.descripcion, categoria: g.categoria, monto: g.monto, moeda: g.moeda })),
+      gastos: gastosValidos,
       sacos: (state.sacos || []).filter(s => (parseInt(s.cantidad) || 0) > 0)
         .map(s => ({ tipo: s.tipo, kg: Number(s.kg) || 0, cantidad: parseInt(s.cantidad) || 0 })),
       creado: new Date().toISOString(),
@@ -1697,7 +1728,7 @@ window.addEventListener("appinstalled", () => {
 })();
 
 // Sello de versión (para confirmar qué build está cargado en el dispositivo)
-const APP_BUILD = "2026-11-11.1";
+const APP_BUILD = "2026-12-11.1";
 (function(){ const e = document.getElementById("appVersion"); if (e) e.textContent = "🥖 Caja · v" + APP_BUILD; })();
 
 // ============================================================================

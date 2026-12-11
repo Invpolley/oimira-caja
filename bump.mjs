@@ -10,13 +10,13 @@
 import fs from 'node:fs';
 
 const ARCHIVOS = ['sw.js','app.js','index.html','admin/sw.js','admin/app.js','admin/index.html'];
-const RE = /2026-\d{2}-\d{2}\.\d+/g;
+const RE = /20\d{2}-\d{2}-\d{2}\.\d+/g;
 // Sellos con el formato viejo ("2026-07-22 · a23") que quedaban sueltos y
 // contradecían al resto. Si aparece alguno, el script falla.
-const RE_VIEJO = /2026-\d{2}-\d{2}\s*·\s*[a-z]\d+/gi;
+const RE_VIEJO = /20\d{2}-\d{2}-\d{2}\s*·\s*[a-z]\d+/gi;
 const nueva = process.argv[2];
 
-if (nueva && !/^2026-\d{2}-\d{2}\.\d+$/.test(nueva)) {
+if (nueva && !/^20\d{2}-\d{2}-\d{2}\.\d+$/.test(nueva)) {
   console.error('Formato esperado: AAAA-MM-DD.N   (ej. 2026-07-28.1)');
   process.exit(1);
 }
