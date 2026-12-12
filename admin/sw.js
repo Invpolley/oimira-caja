@@ -1,7 +1,7 @@
 // Service Worker para OiMira Admin — cache + offline + resiliente a caídas del hosting (PROTOCOLO PWA RESILIENTE 2026-09-13)
 // ⚠ Subir SW_VERSION en CADA despliegue. Si este archivo no cambia,
 // el navegador no detecta versión nueva y los celulares quedan pegados.
-const SW_VERSION = "2026-12-11.2";
+const SW_VERSION = "2026-11-11.1";
 const CACHE_PREFIJO = "oimira-admin-"; // solo se borran cachés viejas de ESTA app (GitHub Pages: varias apps comparten origen)
 const CACHE_NAME = CACHE_PREFIJO + SW_VERSION;
 const ASSETS = [
@@ -18,9 +18,9 @@ const ASSETS = [
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
-    caches.open(CACHE_NAME).then(cache =>
-      Promise.allSettled(ASSETS.map(u => cache.add(u)))
-    )
+    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS).catch(err => {
+      console.warn("SW install: algunos assets fallaron al cachear:", err);
+    })).then(() => self.skipWaiting())
   );
 });
 
@@ -43,22 +43,21 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin) {
     e.respondWith(
       caches.match(e.request).then(c => c || fetch(e.request).then(r => {
-        if (r && (r.ok || r.type === "opaque")) { const cp = r.clone(); caches.open(CACHE_NAME).then(ca => ca.put(e.request, cp)); }
+        if (r && (r.ok || r.type === "opaque")) { const cp = r.clone(); caches.open(CACHE_NAME).then(c => c.put(e.request, cp)); }
         return r;
-      }).catch(() => new Response("", { status: 503 })))
+      }))
     );
     return;
   }
   const esNavegacion = e.request.mode === "navigate";
-  const matchCache = () => caches.match(e.request).then(c => c || caches.match(e.request, { ignoreSearch: true }));
   const pedido = esNavegacion
-    ? fetch(e.request, { cache: "no-cache" })
+    ? fetch(e.request)
     : fetch(new Request(e.request.url, { cache: "no-store", credentials: "same-origin" }));
   e.respondWith(
     pedido.then(r => {
-      if (r && r.ok) { const cp = r.clone(); caches.open(CACHE_NAME).then(ca => ca.put(e.request, cp)); return r; }
-      return matchCache().then(c => c || (esNavegacion ? caches.match("./index.html") : null) || r);
-    }).catch(() => matchCache().then(c => c || (esNavegacion ? caches.match("./index.html") : null) || new Response("", { status: 503 })))
+      if (r && r.ok) { const cp = r.clone(); caches.open(CACHE_NAME).then(c => c.put(e.request, cp)); return r; }
+      return caches.match(e.request).then(c => c || (esNavegacion ? caches.match("./index.html") : null) || r);
+    }).catch(() => caches.match(e.request).then(c => c || (esNavegacion ? caches.match("./index.html") : undefined)))
   );
 });
 

@@ -82,26 +82,23 @@ const state = {
   sacoCompras: [],     // compras/recepciones de sacos
   sacoConsumo: [],     // consumo histórico (vista saco_consumo_diario)
   formasPago: [],      // catálogo de formas de pago de la caja
-  ultimoCajaSaldo: null, // último cierre global (independiente del rango filtrado)
 };
 
 // Map clave de canal -> ids de su tarjeta en el HTML
 const CANAL_CARD_IDS = {
-  Efectivo:   { card: "cardCanalEfectivo",   lbl: "lblCanalEfectivo" },
-  PIX:        { card: "cardCanalPIX",        lbl: "lblCanalPIX" },
-  PuntoBr:    { card: "cardCanalPuntoBr",    lbl: "lblCanalPuntoBr" },
-  PagoMovil:  { card: "cardCanalPagoMovil",  lbl: "lblCanalPagoMovil" },
-  BsEfectivo: { card: "cardCanalBsEfectivo", lbl: "lblCanalBsEfectivo" },
-  USD:        { card: "cardCanalUSD",        lbl: "lblCanalUSD" },
+  Efectivo: { card: "cardCanalEfectivo", lbl: "lblCanalEfectivo" },
+  Punto:    { card: "cardCanalPunto",    lbl: "lblCanalPunto" },
+  PuntoBr:  { card: "cardCanalPuntoBr",  lbl: "lblCanalPuntoBr" },
+  USD:      { card: "cardCanalUSD",      lbl: "lblCanalUSD" },
+  BCU:      { card: "cardCanalBCU",      lbl: "lblCanalBCU" },
 };
 // Fallback de canales si Supabase no responde (la UI nunca queda vacía)
 const CANALES_FALLBACK = [
-  { key: "Efectivo",   label: "Efectivo R$",                  moeda: "R$",  icon: "💵", orden: 1, activo: true },
-  { key: "PIX",        label: "PIX (R$)",                     moeda: "R$",  icon: "🇧🇷", orden: 2, activo: true },
-  { key: "PuntoBr",    label: "Punto Br (R$)",                moeda: "R$",  icon: "💳", orden: 3, activo: true },
-  { key: "PagoMovil",  label: "Banesco Bs (Pago Móvil + POS)", moeda: "Bs",  icon: "🏦", orden: 4, activo: true },
-  { key: "BsEfectivo", label: "Bs efectivo",                  moeda: "Bs",  icon: "💵", orden: 5, activo: true },
-  { key: "USD",        label: "USD",                          moeda: "USD", icon: "💵", orden: 6, activo: true },
+  { key: "Efectivo", label: "Efectivo R$", moeda: "R$",  icon: "💵", orden: 1, activo: true },
+  { key: "Punto",    label: "Punto Bs",    moeda: "Bs",  icon: "📲", orden: 2, activo: true },
+  { key: "PuntoBr",  label: "Punto Br R$", moeda: "R$",  icon: "💳", orden: 3, activo: true },
+  { key: "USD",      label: "USD",         moeda: "USD", icon: "💵", orden: 4, activo: true },
+  { key: "BCU",      label: "BCU",         moeda: "Bs",  icon: "🏦", orden: 5, activo: true },
 ];
 // Saldo de la cuenta Banesco (Pago Móvil + POS juntos)
 function bancoBs(r) { return Number((r && r.pago_movil_saldo_total) || 0) + Number((r && r.banesco_pos_saldo_total) || 0); }
@@ -135,7 +132,9 @@ function todayISO() {
   return fechaEnCaracas(new Date());
 }
 function daysAgo(n) {
-  return sumarDias(todayISO(), -Number(n || 0));
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return fechaEnCaracas(d);
 }
 
 function toast(msg, ms = 2200) {
@@ -154,10 +153,8 @@ function setStatus(kind, text) {
 
 // Formatea fecha YYYY-MM-DD como "sab 18 abr"
 function fmtFecha(iso) {
-  if (!iso || typeof iso !== "string") return "—";
-  const d = new Date(iso + "T12:00:00Z");
-  if (isNaN(d.getTime())) return String(iso);
-  return d.toLocaleDateString("es-AR", { timeZone: "UTC", weekday: "short", day: "2-digit", month: "short" }).replace(".", "");
+  const d = new Date(iso + "T12:00:00");
+  return d.toLocaleDateString("es-AR", { weekday: "short", day: "2-digit", month: "short" }).replace(".", "");
 }
 
 // ============================================================
@@ -510,18 +507,16 @@ function renderDias() {
       // Formas de pago (breakdown)
       const formasHtml = [];
       if (Number(c.pix_rs) > 0) formasHtml.push(`<span class="pill pill-r">PIX ${fmtR(c.pix_rs)}</span>`);
-      if (k.ventaEfectivoBruta > 0) formasHtml.push(`<span class="pill pill-r">Efectivo ${fmtR(k.ventaEfectivoBruta)}</span>`);
+      if (Number(c.dinheiro_rs) > 0) formasHtml.push(`<span class="pill pill-r">Efectivo ${fmtR(c.dinheiro_rs)}</span>`);
       if (Number(c.efectivo_deteriorado_rs) > 0) formasHtml.push(`<span class="pill pill-r">🩹 Deteriorado ${fmtR(c.efectivo_deteriorado_rs)}</span>`);
       if (Number(c.debito_rs) > 0) formasHtml.push(`<span class="pill pill-r">Débito ${fmtR(c.debito_rs)}</span>`);
       if (Number(c.pago_movil_bs) > 0) formasHtml.push(`<span class="pill pill-b">Pago Móvil ${fmtB(c.pago_movil_bs)}</span>`);
       if (Number(c.bs_efectivo_bs) > 0) formasHtml.push(`<span class="pill pill-b">Bs efectivo ${fmtB(c.bs_efectivo_bs)}</span>`);
-      if (Number(c.usd_usd) > 0) formasHtml.push(`<span class="pill" style="background:#d1fae5;color:#065f46">${fmtU(c.usd_usd)}</span>`);
+      if (Number(c.usd_usd) > 0) formasHtml.push(`<span class="pill" style="background:#d1fae5;color:#065f46">US$ ${fmtU(c.usd_usd)}</span>`);
       for (const fp of (c.forma_pago_extra || [])) {
-        const isUsd = fp.moeda === "USD";
-        const cls = fp.moeda === "R$" ? "pill-r" : isUsd ? "" : "pill-b";
-        const st = isUsd ? ' style="background:#d1fae5;color:#065f46"' : "";
-        const fmt = fmtMoeda(fp.monto, fp.moeda);
-        formasHtml.push(`<span class="pill ${cls}"${st}>${escapeHtml(fp.nombre)} ${fmt}</span>`);
+        const cls = fp.moeda === "R$" ? "pill-r" : "pill-b";
+        const fmt = fp.moeda === "R$" ? fmtR(fp.monto) : fmtB(fp.monto);
+        formasHtml.push(`<span class="pill ${cls}">${escapeHtml(fp.nombre)} ${fmt}</span>`);
       }
 
       // Gastos list
@@ -531,24 +526,24 @@ function renderDias() {
             <span class="font-semibold text-red-900">${escapeHtml(g.descripcion || "(sin descripción)")}</span>
             ${g.categoria ? `<span class="pill pill-gas ml-2">${escapeHtml(g.categoria)}</span>` : ""}
           </div>
-          <div class="mono font-bold text-red-700">${fmtMoeda(g.monto, g.moeda)}</div>
+          <div class="mono font-bold text-red-700">${g.moeda === "R$" ? fmtR(g.monto) : fmtB(g.monto)}</div>
         </div>
       `).join("") || `<div class="text-xs text-gray-500 italic">Sin gastos registrados</div>`;
 
       detail.innerHTML = `
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <div class="text-xs font-bold text-gray-600 uppercase mb-2">Ingresos · ${fmtR(k.ingR)} / ${fmtB(k.ingB)}${k.ingU > 0 ? " / " + fmtU(k.ingU) : ""}</div>
+            <div class="text-xs font-bold text-gray-600 uppercase mb-2">Ingresos · ${fmtR(k.ingR)} / ${fmtB(k.ingB)}</div>
             <div class="flex flex-wrap gap-1">${formasHtml.length ? formasHtml.join("") : '<span class="text-xs text-gray-500 italic">Sin ingresos</span>'}</div>
             <div class="mt-3 text-xs text-gray-600">
               🎫 Tickets: <b>${c.tickets || 0}</b> · 🌾 Sacos: <b>${c.sacos_trigo || 0}</b>
             </div>
             <div class="text-xs text-gray-600">
-              👤 Cajera: <b>${escapeHtml(c.cajera || "—")}</b> · 📤 Enviado: ${c.transmitted_at ? new Date(c.transmitted_at).toLocaleString("es-AR", { timeZone: APP_TZ }) : "—"}
+              👤 Cajera: <b>${escapeHtml(c.cajera || "—")}</b> · 📤 Enviado: ${c.transmitted_at ? new Date(c.transmitted_at).toLocaleString("es-AR") : "—"}
             </div>
           </div>
           <div>
-            <div class="text-xs font-bold text-gray-600 uppercase mb-2">Gastos · ${fmtR(k.gastoR)} / ${fmtB(k.gastoB)}${k.gastoU > 0 ? " / " + fmtU(k.gastoU) : ""}</div>
+            <div class="text-xs font-bold text-gray-600 uppercase mb-2">Gastos · ${fmtR(k.gastoR)} / ${fmtB(k.gastoB)}</div>
             <div class="bg-white rounded-lg p-2 border border-red-200">
               ${gastosHtml}
             </div>
@@ -560,11 +555,10 @@ function renderDias() {
             <div class="text-sm text-gray-800 whitespace-pre-wrap">${escapeHtml(c.observacoes)}</div>
           </div>
         ` : ""}
-        <div class="mt-3 pt-2 border-t border-amber-300 flex flex-wrap justify-between items-center gap-2 text-sm">
+        <div class="mt-3 pt-2 border-t border-amber-300 flex justify-between items-center text-sm">
           <div class="text-gray-600">Neto del día:</div>
           <div class="mono font-bold ${k.netoR >= 0 ? "text-green-700" : "text-red-700"}">${fmtR(k.netoR)}</div>
           <div class="mono font-bold ${k.netoB >= 0 ? "text-green-700" : "text-red-700"}">${fmtB(k.netoB)}</div>
-          ${(k.ingU > 0 || k.gastoU > 0) ? `<div class="mono font-bold ${k.netoU >= 0 ? "text-emerald-700" : "text-red-700"}">${fmtU(k.netoU)}</div>` : ""}
         </div>
         <!-- Tasas + totales consolidados del día -->
         <div class="mt-3 p-2 bg-white border border-amber-300 rounded-lg text-xs space-y-1">
@@ -604,21 +598,19 @@ function renderPorCajera() {
   for (const c of state.cierres) {
     const k = calcCierre(c);
     const key = c.cajera || "—";
-    if (!map.has(key)) map.set(key, { ingR: 0, ingB: 0, ingU: 0, granTotalRs: 0, dias: 0 });
+    if (!map.has(key)) map.set(key, { ingR: 0, ingB: 0, dias: 0 });
     const m = map.get(key);
     m.ingR += k.ingR;
     m.ingB += k.ingB;
-    m.ingU += k.ingU;
-    m.granTotalRs += k.granTotalRs;
     m.dias += 1;
   }
-  const rows = [...map.entries()].sort((a, b) => b[1].granTotalRs - a[1].granTotalRs);
+  const rows = [...map.entries()].sort((a, b) => b[1].ingR + b[1].ingB - (a[1].ingR + a[1].ingB));
   cont.innerHTML = rows.length ? rows.map(([nombre, m]) => `
     <div class="flex items-center justify-between p-2 bg-amber-50 border border-amber-200 rounded-lg">
       <div class="font-semibold text-amber-900">👤 ${escapeHtml(nombre)}</div>
       <div class="text-right text-sm">
-        <div class="mono font-bold text-green-700">${fmtR(m.ingR)} <span class="text-gray-400">/</span> <span class="text-blue-700">${fmtB(m.ingB)}</span>${m.ingU > 0 ? ` <span class="text-gray-400">/</span> <span class="text-emerald-700">${fmtU(m.ingU)}</span>` : ""}</div>
-        <div class="text-xs text-gray-600">${m.dias} día${m.dias === 1 ? "" : "s"} · equiv. ${fmtR(m.granTotalRs)}</div>
+        <div class="mono font-bold text-green-700">${fmtR(m.ingR)} <span class="text-gray-400">/</span> <span class="text-blue-700">${fmtB(m.ingB)}</span></div>
+        <div class="text-xs text-gray-600">${m.dias} día${m.dias === 1 ? "" : "s"}</div>
       </div>
     </div>
   `).join("") : `<div class="text-xs text-gray-500 italic">Sin datos</div>`;
@@ -646,7 +638,7 @@ function renderPorCategoria() {
         <span class="font-semibold text-red-900">${escapeHtml(r.cat)}</span>
         <span class="text-xs text-gray-500 ml-2">${r.count} mov.</span>
       </div>
-      <div class="mono font-bold text-red-700">${fmtMoeda(r.total, r.moeda)}</div>
+      <div class="mono font-bold text-red-700">${r.moeda === "R$" ? fmtR(r.total) : fmtB(r.total)}</div>
     </div>
   `).join("") : `<div class="text-xs text-gray-500 italic">Sin gastos en este rango</div>`;
 }
@@ -657,7 +649,7 @@ function renderPorCategoria() {
 function exportCSV() {
   const header = [
     "fecha", "cajera",
-    "pix_rs", "ventas_efectivo_rs", "dinheiro_rs_neto", "debito_rs", "extras_rs",
+    "pix_rs", "dinheiro_rs", "debito_rs", "extras_rs",
     "pago_movil_bs", "bs_efectivo_bs", "extras_bs",
     "usd_usd", "extras_usd",
     "total_ing_rs", "total_ing_bs", "total_ing_usd",
@@ -673,7 +665,7 @@ function exportCSV() {
     const row = [
       c.fecha,
       csvEsc(c.cajera || ""),
-      c.pix_rs || 0, k.ventaEfectivoBruta.toFixed(2), c.dinheiro_rs || 0, c.debito_rs || 0, k.extraR.toFixed(2),
+      c.pix_rs || 0, c.dinheiro_rs || 0, c.debito_rs || 0, k.extraR.toFixed(2),
       c.pago_movil_bs || 0, c.bs_efectivo_bs || 0, k.extraB.toFixed(2),
       c.usd_usd || 0, k.extraU.toFixed(2),
       k.ingR.toFixed(2), k.ingB.toFixed(2), k.ingU.toFixed(2),
@@ -720,11 +712,10 @@ async function reload({ preserveExpanded = true } = {}) {
   $("diasList").innerHTML = "";
   $("emptyState").classList.add("hidden");
   try {
-    const [cierres, cajaSaldos, cajaRetiros, ultimoGlobal] = await Promise.all([
+    const [cierres, cajaSaldos, cajaRetiros] = await Promise.all([
       fetchCierres(state.rango.desde, state.rango.hasta),
       fetchCajaSaldos(state.rango.desde, state.rango.hasta),
       fetchCajaRetiros(state.rango.desde, state.rango.hasta),
-      fetchUltimoSaldoGlobal(),
       fetchSacoCatalogos(),
       fetchCanales(),
       fetchSacoCompras(),
@@ -735,7 +726,6 @@ async function reload({ preserveExpanded = true } = {}) {
     state.cierres = cierres;
     state.cajaSaldos = cajaSaldos;
     state.cajaRetiros = cajaRetiros;
-    state.ultimoCajaSaldo = ultimoGlobal || cajaSaldos[0] || null;
     if (!preserveExpanded) {
       state.expanded.clear();
       state.allExpanded = false;
@@ -1084,7 +1074,7 @@ function renderSacosInventario() {
   if (stats.dias < 3) {
     autonomiaHtml = '<div class="text-xs text-gray-500 mt-1">⏳ Autonomía: cargá unos días más de consumo para estimar (' + stats.dias + ' día' + (stats.dias === 1 ? '' : 's') + ' con registro).</div>';
   } else if (promDiario > 0) {
-    const dias = Math.max(0, Math.round(totalStock / promDiario));
+    const dias = Math.round(totalStock / promDiario);
     autonomiaHtml = '<div class="text-xs text-gray-600 mt-1">⏳ Alcanza para ~<b>' + dias + ' días</b> · promedio <b>' + promDiario.toFixed(1) + '</b> sacos/día (según ' + stats.dias + ' días con registro)</div>';
   }
   const valorParts = Object.keys(valorTotal).map(m => fmtMoeda(valorTotal[m], m));
@@ -1166,7 +1156,7 @@ function sacosBajoMinimo() {
     const min = Number(p.stock_min) || 0;
     if (min > 0 && _stockActual(p) <= min) return true;
     const d = p.dias_de_cobertura;
-    return diasAlerta > 0 && d != null && Number(d) < diasAlerta;
+    return diasAlerta > 0 && d != null && Number(d) >= 0 && Number(d) < diasAlerta;
   });
 }
 
@@ -1183,7 +1173,7 @@ function renderAlertaStock() {
   // Banner permanente: queda visible mientras el stock siga bajo.
   if (banner && texto) {
     texto.textContent = bajos
-      .map(p => (p.label || (p.nombre + " " + p.kg + "kg")) + ": quedan " + _stockActual(p) + (p.dias_de_cobertura != null ? " (~" + Math.max(0, Number(p.dias_de_cobertura)) + " días)" : ""))
+      .map(p => (p.label || (p.nombre + " " + p.kg + "kg")) + ": quedan " + _stockActual(p) + (p.dias_de_cobertura != null ? " (~" + p.dias_de_cobertura + " días)" : ""))
       .join(" · ");
     banner.classList.remove("hidden");
   }
@@ -1232,8 +1222,6 @@ function openAjusteStock() {
   openModal("modalAjusteStock");
 }
 async function guardarAjusteStock() {
-  const btn = $("ajusteStockGuardar");
-  if (btn && btn.disabled) return;
   const hoy = todayISO();
   const ups = [];
   document.querySelectorAll(".ajuste-stock").forEach(inp => {
@@ -1245,59 +1233,44 @@ async function guardarAjusteStock() {
     if (minInp && minInp.value.trim() !== "") patch.stock_min = Number(minInp.value);
     if (Object.keys(patch).length) ups.push({ id, patch });
   });
-  if (!ups.length) { toast("No escribiste cambios"); return; }
-  const origLabel = btn ? btn.textContent : "";
-  if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
-  try {
-    // Antes no revisaba errores: sin señal cerraba y decía "Existencia actualizada" sin haber guardado nada.
-    let ok = 0, fallas = [];
-    for (const u of ups) {
-      const { error } = await sb.from("saco_producto").update(u.patch).eq("id", u.id);
-      if (error) fallas.push(error); else ok++;
-    }
-    if (fallas.length) {
-      // El modal queda abierto con lo escrito para poder reintentar.
-      toast(errGuardar(fallas[0]) + (ok ? " (" + ok + " de " + ups.length + " sí se guardaron)" : ""), 5000);
-      if (ok) reload();
-      return;
-    }
-    closeModal("modalAjusteStock");
-    toast("Existencia actualizada (solo los productos que escribiste)");
-    reload();
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+  // Antes no revisaba errores: sin señal cerraba y decía "Existencia actualizada" sin haber guardado nada.
+  let ok = 0, fallas = [];
+  for (const u of ups) {
+    const { error } = await sb.from("saco_producto").update(u.patch).eq("id", u.id);
+    if (error) fallas.push(error); else ok++;
   }
+  if (fallas.length) {
+    // El modal queda abierto con lo escrito para poder reintentar.
+    toast(errGuardar(fallas[0]) + (ok ? " (" + ok + " de " + ups.length + " sí se guardaron)" : ""), 5000);
+    if (ok) reload();
+    return;
+  }
+  closeModal("modalAjusteStock");
+  toast("Existencia actualizada (solo los productos que escribiste)");
+  reload();
 }
 function openCompra() {
   const sel = $("compraProducto");
-  sel.innerHTML = (state.sacoProductos || []).map(p => '<option value="' + escapeHtml(p.nombre) + '|' + p.kg + '">' + escapeHtml(p.label || (p.nombre + " " + p.kg + "kg")) + '</option>').join("");
+  sel.innerHTML = (state.sacoProductos || []).map(p => '<option value="' + p.nombre + '|' + p.kg + '">' + escapeHtml(p.label || (p.nombre + " " + p.kg + "kg")) + '</option>').join("");
   $("compraFecha").value = todayISO();
   $("compraCantidad").value = "";
   $("compraCosto").value = "";
   openModal("modalCompra");
 }
 async function guardarCompra() {
-  const btn = $("compraGuardar");
-  if (btn && btn.disabled) return;
   const parts = ($("compraProducto").value || "").split("|");
   const nombre = parts[0], kg = Number(parts[1]);
   const cantidad = parseInt($("compraCantidad").value) || 0;
   if (!nombre || cantidad <= 0) { toast("Elegí el saco y la cantidad"); return; }
   const precio = $("compraCosto").value.trim() !== "" ? Number($("compraCosto").value) : null; // precio POR SACO
-  const costo = precio != null ? Math.round(precio * cantidad * 100) / 100 : null;              // total = precio × cantidad
+  const costo = precio != null ? precio * cantidad : null;                                       // total = precio × cantidad
   const moeda = $("compraMoeda").value || "R$";
   const fecha = $("compraFecha").value || todayISO();
-  const origLabel = btn ? btn.textContent : "";
-  if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
-  try {
-    const { error } = await sb.from("saco_compra").insert({ nombre, kg, cantidad, precio_unit: precio, costo, moeda, fecha });
-    if (error) { toast("Error: " + error.message, 4000); return; }
-    closeModal("modalCompra");
-    toast("Compra registrada");
-    reload();
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = origLabel; }
-  }
+  const { error } = await sb.from("saco_compra").insert({ nombre, kg, cantidad, precio_unit: precio, costo, moeda, fecha });
+  if (error) { toast("Error: " + error.message, 4000); return; }
+  closeModal("modalCompra");
+  toast("Compra registrada");
+  reload();
 }
 function wireSacosInventarioListeners() {
   if ($("btnAjusteStock")) $("btnAjusteStock").addEventListener("click", openAjusteStock);
@@ -1942,7 +1915,7 @@ async function cargarAnalisis(forzar) {
       ${prox.map(c => {
         const dw = _dowIso(c.f), base = porDow[dw].v;
         const mismo = pasadas.find(p => p.c.nombre === c.nombre && p.c.f.slice(5) === c.f.slice(5));
-        const f = mismo ? mismo.pv : (factorTipo[_grupo(c)] ?? factorTipo[c.tipo] ?? null);
+        const f = mismo ? mismo.pv : (factorTipo[_grupo(c)] ?? factorTipo[c.tipo] ?? 0);
         const est = base * (1 + (f || 0) / 100), sac = ventaPorSaco ? Math.round(est / ventaPorSaco) : null;
         return `<tr${_estiloBR(c)}><td>${_bandera(c)} <b>${_nomCal(c)}</b><div class="rs-sub">${fmtFecha(c.f)} · ${f == null ? "sin historia" : (mismo ? "como el año pasado " : "como otras fechas ") + (f > 0 ? "+" : "") + Math.round(f) + "%"}</div></td><td class="n mono">${_r0(est)}</td><td class="n">${sac ?? "—"}</td></tr>`;
       }).join("")}</table>` : `<div class="rs-sub">No hay fechas especiales en los próximos 90 días. Se cargan en Configuración → 📅 Calendario.</div>`}</div>`;
@@ -2223,7 +2196,7 @@ async function cargarVinculosPagos(moeda) {
   } catch (e) { /* sin conexion: no molestar */ }
 })();
 
-const APP_BUILD = "2026-12-11.2";
+const APP_BUILD = "2026-11-11.1";
 
 if ("serviceWorker" in navigator) {
   let recargando = false;
@@ -2427,17 +2400,6 @@ async function fetchUltimoSaldo(beforeFecha) {
   return data[0];
 }
 
-async function fetchUltimoSaldoGlobal() {
-  // Último cierre global (no afectado por el rango filtrado en Cierres)
-  const { data, error } = await sb
-    .from("caja_saldo_resumen")
-    .select("*")
-    .order("fecha", { ascending: false })
-    .limit(1);
-  if (error || !data || !data.length) return null;
-  return data[0];
-}
-
 // ------------- Render cards (7 canales) -------------
 function renderCajaSaldos() {
   // Aplicar nombres/visibilidad de canales (renombrados desde el panel)
@@ -2551,7 +2513,7 @@ function retFilaHtml(r, titulo, sub) {
     <div class="ret-det hidden px-2 pb-2 text-[11px] text-gray-700">
       <div>${fmtFecha(r.fecha)} · ${canalIcon(r.canal)} ${escapeHtml(canalLabel(r.canal))}${r.destino ? " · → " + escapeHtml(r.destino) : ""}</div>
       ${r.nota ? `<div>${escapeHtml(r.nota)}</div>` : ""}
-      <button type="button" class="retiro-del mt-1 text-red-600 underline" data-id="${r.id}" data-fecha="${escapeHtml(r.fecha || "")}">🗑 Eliminar este movimiento</button>
+      <button type="button" class="retiro-del mt-1 text-red-600 underline" data-id="${r.id}">🗑 Eliminar este movimiento</button>
     </div></div>`;
 }
 function renderCajaRetiros() {
@@ -2599,21 +2561,11 @@ function renderCajaRetiros() {
   }));
   cont.querySelectorAll(".retiro-del").forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (btn.disabled) return;
       if (!confirm("¿Eliminar este retiro?\n\nSi fue un error, se puede recuperar en ⚙️ Ajustes → 🕓 Historial.")) return;
-      btn.disabled = true;
-      try {
-        const { error } = await sb.from("caja_retiro").delete().eq("id", btn.dataset.id);
-        if (error) { toast("Error: " + error.message); return; }
-        const fechaRet = btn.dataset.fecha;
-        const prop = fechaRet ? await propagarSaldoAlDiaSiguiente(fechaRet) : 0;
-        toast(prop
-          ? `Retiro eliminado · ${prop} cierre(s) posterior(es) recalculado(s)`
-          : "Retiro eliminado (recuperable en 🕓 Historial)");
-        reload();
-      } finally {
-        btn.disabled = false;
-      }
+      const { error } = await sb.from("caja_retiro").delete().eq("id", btn.dataset.id);
+      if (error) { toast("Error: " + error.message); return; }
+      toast("Retiro eliminado (recuperable en 🕓 Historial)");
+      reload();
     });
   });
 }
@@ -2637,28 +2589,18 @@ function renderCajaRetirosViejo() {
       <div class="mono font-bold text-rose-700 whitespace-nowrap ml-2">
         − ${fmtMoeda(r.monto, r.moeda)}
       </div>
-      <button class="retiro-del text-gray-400 hover:text-red-600 ml-2 text-lg" data-id="${r.id}" data-fecha="${escapeHtml(r.fecha || "")}" title="Eliminar">🗑</button>
+      <button class="retiro-del text-gray-400 hover:text-red-600 ml-2 text-lg" data-id="${r.id}" title="Eliminar">🗑</button>
     </div>
   `).join("");
 
   // Wire delete
   cont.querySelectorAll(".retiro-del").forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (btn.disabled) return;
       if (!confirm("¿Eliminar este retiro?\n\nSi fue un error, se puede recuperar en ⚙️ Ajustes → 🕓 Historial.")) return;
-      btn.disabled = true;
-      try {
-        const { error } = await sb.from("caja_retiro").delete().eq("id", btn.dataset.id);
-        if (error) { toast("Error: " + error.message); return; }
-        const fechaRet = btn.dataset.fecha;
-        const prop = fechaRet ? await propagarSaldoAlDiaSiguiente(fechaRet) : 0;
-        toast(prop
-          ? `Retiro eliminado · ${prop} cierre(s) posterior(es) recalculado(s)`
-          : "Retiro eliminado (recuperable en 🕓 Historial)");
-        reload();
-      } finally {
-        btn.disabled = false;
-      }
+      const { error } = await sb.from("caja_retiro").delete().eq("id", btn.dataset.id);
+      if (error) { toast("Error: " + error.message); return; }
+      toast("Retiro eliminado (recuperable en 🕓 Historial)");
+      reload();
     });
   });
 }
@@ -2682,29 +2624,25 @@ function renderCajaEvolucion() {
     efectivo: {
       canvas: "chartEfectivo", color: "#16a34a", bg: "rgba(22,163,74,0.15)",
       fmt: fmtR,
-      getTotal: d => Number(d.efectivo_saldo_total || 0),
-      getHoy:   d => Number(d.efectivo_hoy || 0),
+      totalField: "efectivo_saldo_total", hoyField: "efectivo_hoy",
       lastEl: "evolEfectivoLast", deltaEl: "evolEfectivoDelta", rangeEl: "evolEfectivoRange",
     },
     punto: {
       canvas: "chartPunto", color: "#3b82f6", bg: "rgba(59,130,246,0.15)",
       fmt: fmtB,
-      getTotal: d => bancoBs(d),
-      getHoy:   d => Number(d.pago_movil_hoy || 0) + Number(d.banesco_pos_hoy || 0),
+      totalField: "punto_saldo_total", hoyField: "punto_hoy",
       lastEl: "evolPuntoLast", deltaEl: "evolPuntoDelta", rangeEl: "evolPuntoRange",
     },
     puntoBr: {
       canvas: "chartPuntoBr", color: "#d97706", bg: "rgba(217,119,6,0.15)",
       fmt: fmtR,
-      getTotal: d => Number(d.punto_br_saldo_total || 0),
-      getHoy:   d => Number(d.punto_br_hoy || 0),
+      totalField: "punto_br_saldo_total", hoyField: "punto_br_hoy",
       lastEl: "evolPuntoBrLast", deltaEl: "evolPuntoBrDelta", rangeEl: "evolPuntoBrRange",
     },
     usd: {
       canvas: "chartUsd", color: "#059669", bg: "rgba(5,150,105,0.15)",
       fmt: fmtU,
-      getTotal: d => Number(d.usd_saldo_total || 0),
-      getHoy:   d => Number(d.usd_hoy || 0),
+      totalField: "usd_saldo_total", hoyField: "usd_hoy",
       lastEl: "evolUsdLast", deltaEl: "evolUsdDelta", rangeEl: "evolUsdRange",
     },
   };
@@ -2716,8 +2654,8 @@ function renderCajaEvolucion() {
 
 function drawSparkline(key, cfg, data) {
   const labels = data.map(d => fmtFecha(d.fecha));
-  const getter = state.evolMetric === "hoy" ? cfg.getHoy : cfg.getTotal;
-  const values = data.map(d => Number(getter(d) || 0));
+  const field = state.evolMetric === "hoy" ? cfg.hoyField : cfg.totalField;
+  const values = data.map(d => Number(d[field] || 0));
 
   // Último valor + delta vs primero
   const last = values.length ? values[values.length - 1] : 0;
@@ -2939,34 +2877,19 @@ async function cargarCierreCaja(fecha) {
 async function fetchDiaCierreAutofill(fecha) {
   const { data: dc } = await sb
     .from("dia_cierre")
-    .select("id, cajera, pix_rs, dinheiro_rs, ventas_efectivo_rs, debito_rs, pago_movil_bs, bs_efectivo_bs, usd_usd, transmitted_at")
+    .select("id, cajera, pix_rs, dinheiro_rs, debito_rs, pago_movil_bs, bs_efectivo_bs, usd_usd, transmitted_at")
     .eq("fecha", fecha)
     .maybeSingle();
   if (!dc) return null;
 
-  // Gastos en efectivo R$ del día (lo que pagó la cajera en efectivo).
-  // Importante: usar select("*") porque dia_gasto NO tiene columna forma_pago en el esquema actual;
-  // pedir una columna inexistente hacía que PostgREST devolviera data: null y dejara gastos = 0.
-  const { data: gastos, error: gastosErr } = await sb
+  // Gastos en efectivo R$ del día (lo que pagó la cajera en efectivo)
+  const { data: gastos } = await sb
     .from("dia_gasto")
-    .select("*")
+    .select("monto, moeda, forma_pago")
     .eq("dia_cierre_id", dc.id);
-  const ve = Number(dc.ventas_efectivo_rs || 0);
-  const esBruto = ve > 0;
-  let gastosEfectivoRsRaw = (gastos || [])
-    .filter(g => g.moeda === "R$" && (!g.forma_pago || g.forma_pago === "Dinheiro" || g.forma_pago === "Efectivo"))
+  const gastosEfectivoRs = (gastos || [])
+    .filter(g => g.moeda === "R$" && (g.forma_pago === "Dinheiro" || g.forma_pago === "Efectivo"))
     .reduce((s, g) => s + Number(g.monto || 0), 0);
-  // Respaldo defensivo (offline o error de lectura de dia_gasto): derivar de bruto - neto si existe diferencia positiva
-  if ((gastosErr || !gastos) && esBruto && dc.dinheiro_rs != null) {
-    gastosEfectivoRsRaw = Math.max(0, ve - Number(dc.dinheiro_rs));
-  }
-
-  // ventas_efectivo_rs = venta bruta en efectivo (esquema actual).
-  // dinheiro_rs = efectivo NETO (ventas_efectivo_rs - gastos R$).
-  // Si existe ventas_efectivo_rs > 0, usamos venta bruta + gastos R$ (efAnt + efHoy - gastos = neto exacto).
-  // Si es cierre legacy sin ventas_efectivo_rs, dinheiro_rs YA viene neto: dejamos gastos_efectivo_hoy = 0 para NO descontar dos veces.
-  const efectivoHoy = esBruto ? ve : Number(dc.dinheiro_rs || 0);
-  const gastosEfectivoRs = esBruto ? Math.round(gastosEfectivoRsRaw * 100) / 100 : 0;
 
   // Banesco POS no tiene columna dedicada; viene en forma_pago_extra
   const { data: extras } = await sb
@@ -2980,8 +2903,7 @@ async function fetchDiaCierreAutofill(fecha) {
   return {
     cajera: dc.cajera || null,
     transmitted: !!dc.transmitted_at,
-    legacyEfectivoNeto: !esBruto && gastosEfectivoRsRaw > 0,
-    efectivo_hoy:        efectivoHoy,
+    efectivo_hoy:        Number(dc.dinheiro_rs || 0),
     pix_hoy:             Number(dc.pix_rs || 0),
     punto_br_hoy:        Number(dc.debito_rs || 0),
     pago_movil_hoy:      Number(dc.pago_movil_bs || 0),
@@ -2996,10 +2918,8 @@ function renderAutofillHints(af) {
   const who = af.cajera ? "Cajera " + af.cajera : "Cajera";
   const status = af.transmitted ? "" : " (borrador)";
   const hints = {
-    cc_efectivo_hint:        `💡 ${who} reportó R$ ${fmtN(af.efectivo_hoy)}${af.legacyEfectivoNeto ? " (neto legacy)" : ""}${status}`,
-    cc_gastos_efectivo_hint: af.legacyEfectivoNeto
-      ? `💡 Cierre legacy: gastos ya vienen descontados en el efectivo neto`
-      : `💡 Gastos efectivo registrados: R$ ${fmtN(af.gastos_efectivo_hoy)}`,
+    cc_efectivo_hint:        `💡 ${who} reportó R$ ${fmtN(af.efectivo_hoy)}${status}`,
+    cc_gastos_efectivo_hint: `💡 Gastos efectivo registrados: R$ ${fmtN(af.gastos_efectivo_hoy)}`,
     cc_pix_hint:             `💡 ${who} reportó R$ ${fmtN(af.pix_hoy)}${status}`,
     cc_puntobr_hint:         `💡 ${who} reportó R$ ${fmtN(af.punto_br_hoy)}${status}`,
     cc_pago_movil_hint:      `💡 ${who} reportó Bs ${fmtN(af.pago_movil_hoy)}${status}`,
@@ -3152,12 +3072,12 @@ async function guardarCierreCaja() {
     const { error } = await sb.from("caja_saldo").upsert(payload, { onConflict: "fecha" });
     if (error) { toast("Error: " + error.message, 4000); return; }
 
-    // Propagar el nuevo saldo total en cadena a TODOS los cierres posteriores (si existen).
-    // Sin esto, editar un cierre viejo deja los días siguientes con un saldo_ant desactualizado.
+    // Propagar el nuevo saldo total al saldo_ant del día siguiente (si existe).
+    // Sin esto, editar un cierre viejo deja el día siguiente con un saldo_ant huérfano.
     const propagado = await propagarSaldoAlDiaSiguiente(payload.fecha);
 
     toast(propagado
-      ? `Cierre guardado · ${propagado} cierre(s) posterior(es) recalculado(s)`
+      ? "Cierre guardado · saldo del día siguiente recalculado"
       : "Cierre de caja guardado");
     closeModal("modalCierreCaja");
     reload();
@@ -3167,46 +3087,44 @@ async function guardarCierreCaja() {
   }
 }
 
-// Recalcula en cadena el saldo_ant de TODOS los cierres posteriores a `fecha`,
-// usando el saldo_total real de cada día anterior (incluyendo retiros).
-// Devuelve la cantidad de cierres actualizados (0 si no había días posteriores).
+// Recalcula el saldo_ant del cierre del día SIGUIENTE (si existe), usando
+// el saldo_total recién calculado del día que acabamos de guardar.
+// Devuelve true si propagó algo, false si no había día siguiente.
 async function propagarSaldoAlDiaSiguiente(fecha) {
-  const { data: posteriores, error: errSig } = await sb
+  // 1. Traer los saldos totales de HOY desde la view (descontados retiros)
+  const { data: hoy, error: errHoy } = await sb
+    .from("caja_saldo_resumen")
+    .select("efectivo_saldo_total, pix_saldo_total, punto_br_saldo_total, pago_movil_saldo_total, banesco_pos_saldo_total, bs_efectivo_saldo_total, usd_saldo_total")
+    .eq("fecha", fecha)
+    .maybeSingle();
+  if (errHoy || !hoy) return false;
+
+  // 2. Cierre del día SIGUIENTE
+  const { data: sig, error: errSig } = await sb
     .from("caja_saldo")
     .select("id, fecha")
     .gt("fecha", fecha)
-    .order("fecha", { ascending: true });
-  if (errSig || !posteriores || !posteriores.length) return 0;
+    .order("fecha", { ascending: true })
+    .limit(1);
+  if (errSig || !sig || !sig.length) return false;
 
-  let prevFecha = fecha;
-  let actualizados = 0;
-  for (const curr of posteriores) {
-    const { data: prevResumen, error: errPrev } = await sb
-      .from("caja_saldo_resumen")
-      .select("efectivo_saldo_total, pix_saldo_total, punto_br_saldo_total, pago_movil_saldo_total, banesco_pos_saldo_total, bs_efectivo_saldo_total, usd_saldo_total")
-      .eq("fecha", prevFecha)
-      .maybeSingle();
-    if (errPrev || !prevResumen) break;
-
-    const update = {
-      efectivo_saldo_ant:    prevResumen.efectivo_saldo_total    || 0,
-      pix_saldo_ant:         prevResumen.pix_saldo_total         || 0,
-      punto_br_saldo_ant:    prevResumen.punto_br_saldo_total    || 0,
-      pago_movil_saldo_ant:  prevResumen.pago_movil_saldo_total  || 0,
-      banesco_pos_saldo_ant: prevResumen.banesco_pos_saldo_total || 0,
-      bs_efectivo_saldo_ant: prevResumen.bs_efectivo_saldo_total || 0,
-      usd_saldo_ant:         prevResumen.usd_saldo_total         || 0,
-      updated_at: new Date().toISOString(),
-    };
-    const { error: errUpd } = await sb
-      .from("caja_saldo")
-      .update(update)
-      .eq("id", curr.id);
-    if (errUpd) { console.warn("Propagación falló en", curr.fecha, errUpd); break; }
-    actualizados++;
-    prevFecha = curr.fecha;
-  }
-  return actualizados;
+  // 3. Propagar los 7 saldos
+  const update = {
+    efectivo_saldo_ant:    hoy.efectivo_saldo_total    || 0,
+    pix_saldo_ant:         hoy.pix_saldo_total         || 0,
+    punto_br_saldo_ant:    hoy.punto_br_saldo_total    || 0,
+    pago_movil_saldo_ant:  hoy.pago_movil_saldo_total  || 0,
+    banesco_pos_saldo_ant: hoy.banesco_pos_saldo_total || 0,
+    bs_efectivo_saldo_ant: hoy.bs_efectivo_saldo_total || 0,
+    usd_saldo_ant:         hoy.usd_saldo_total         || 0,
+    updated_at: new Date().toISOString(),
+  };
+  const { error: errUpd } = await sb
+    .from("caja_saldo")
+    .update(update)
+    .eq("id", sig[0].id);
+  if (errUpd) { console.warn("Propagación falló:", errUpd); return false; }
+  return true;
 }
 
 // ------------- Retiro (flujo paso-a-paso) -------------
@@ -3290,7 +3208,7 @@ function selectMoeda(moeda) {
 }
 
 function renderSaldosEnCanales() {
-  const latest = state.ultimoCajaSaldo || state.cajaSaldos[0];
+  const latest = state.cajaSaldos[0];
   if (!latest) return;
   const mapSaldos = {
     Efectivo:   [latest.efectivo_saldo_total,    "R$"],
@@ -3317,8 +3235,8 @@ function selectCanal(canal) {
     b.classList.toggle("bg-rose-100", b.dataset.canal === canal);
   });
 
-  // Mostrar saldo disponible del canal elegido (siempre desde el último cierre global)
-  const latest = state.ultimoCajaSaldo || state.cajaSaldos[0];
+  // Mostrar saldo disponible del canal elegido
+  const latest = state.cajaSaldos[0];
   if (latest) {
     const saldoMap = {
       Efectivo:   latest.efectivo_saldo_total,
@@ -3332,7 +3250,7 @@ function selectCanal(canal) {
     const saldo = saldoMap[canal] || 0;
     $("rt_canalSaldo").textContent = "💡 Saldo disponible en " + canalLabel(canal) + ": " + fmtMoeda(saldo, RETIRO_STATE.moeda);
   } else {
-    $("rt_canalSaldo").textContent = "⚠️ No hay cierre de caja registrado aún.";
+    $("rt_canalSaldo").textContent = "⚠️ No hay cierre de caja registrado aún en este rango.";
   }
 
   // Desbloquear pasos 3, 4, 5
@@ -3398,7 +3316,7 @@ async function guardarRetiro() {
   try {
 
   // Chequeo saldo (warning, no bloqueo — puede ser que cargues el movimiento antes del cierre)
-  const latest = state.ultimoCajaSaldo || state.cajaSaldos[0];
+  const latest = state.cajaSaldos[0];
   if (latest) {
     const saldoMap = {
       Efectivo:   latest.efectivo_saldo_total,
@@ -3410,7 +3328,7 @@ async function guardarRetiro() {
       USD:        latest.usd_saldo_total,
     };
     const disponible = Number(saldoMap[canal] || 0);
-    if (monto > disponible + 0.005) {
+    if (monto > disponible) {
       if (!confirm(`⚠ El monto (${fmtMoeda(monto, moeda)}) supera el saldo disponible (${fmtMoeda(disponible, moeda)}) en ${canalLabel(canal)}. ¿Guardar igual?`)) return;
     }
   }
@@ -3433,11 +3351,11 @@ async function guardarRetiro() {
     nota,
   };
 
-  // Vinculo con OiMira Pagos: validar ANTES de guardar (con tolerancia de centavos IEEE-754)
+  // Vinculo con OiMira Pagos: validar ANTES de guardar
   const vincSel = $("rt_vinculo") ? $("rt_vinculo").value : "";
   if (vincSel) {
     const it = (VINCULOS_PAGOS || []).find(v => v.key === vincSel);
-    if (it && monto > Number(it.saldo) + 0.005) {
+    if (it && monto > Number(it.saldo)) {
       toast(`⛔ El retiro (${fmtMoeda(monto, moeda)}) es mayor que el saldo de "${it.nombre}" (${fmtMoeda(it.saldo, moeda)}). Ajusta el monto o quita el vínculo.`, 5000);
       return;
     }
@@ -3459,12 +3377,12 @@ async function guardarRetiro() {
   }
 
   // Si el retiro está vinculado a un cierre, propagar el saldo recalculado
-  // a todos los días posteriores automáticamente.
-  let propagado = 0;
+  // al día siguiente automáticamente.
+  let propagado = false;
   if (caja_saldo_id) propagado = await propagarSaldoAlDiaSiguiente(fecha);
 
     toast(propagado
-      ? `Retiro registrado · ${propagado} cierre(s) posterior(es) recalculado(s)`
+      ? `Retiro registrado · saldo del día siguiente recalculado`
       : `Retiro de ${fmtMoeda(monto, moeda)} registrado`);
     closeModal("modalRetiro");
     reload();
@@ -3478,9 +3396,7 @@ async function guardarRetiro() {
 // ------------- Reconciliar cadena entera de saldos -------------
 // Pregunta una fecha de inicio y recorre TODOS los cierres a partir de ahí,
 // recalculando saldo_ant de cada uno con el saldo_total del anterior.
-let _reconciliando = false;
 async function reconciliarCadena() {
-  if (_reconciliando) return;
   const desde = prompt(
     "Reconciliar saldos a partir de qué fecha (YYYY-MM-DD)?\n\n" +
     "Para cada día desde esta fecha, el saldo_ant se va a recalcular\n" +
@@ -3491,59 +3407,50 @@ async function reconciliarCadena() {
   if (!desde) return;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) { toast("Fecha inválida. Usá YYYY-MM-DD"); return; }
 
-  const btn = document.getElementById("reconciliarSaldosBtn");
-  const origLabel = btn ? btn.textContent : "";
-  _reconciliando = true;
-  if (btn) { btn.disabled = true; btn.textContent = "Reconciliando…"; }
-  try {
-    // Traer todos los cierres ordenados desde la fecha
-    const { data: cierres, error } = await sb
-      .from("caja_saldo")
-      .select("id, fecha")
-      .gte("fecha", desde)
-      .order("fecha", { ascending: true });
-    if (error) { toast("Error: " + error.message, 4000); return; }
-    if (!cierres || cierres.length < 2) {
-      toast("Hace falta al menos 2 cierres consecutivos para reconciliar");
-      return;
-    }
-
-    let actualizados = 0;
-    // Para cada par consecutivo, traer el saldo_total del anterior y pisar el siguiente
-    for (let i = 0; i < cierres.length - 1; i++) {
-      const prev = cierres[i];
-      const curr = cierres[i + 1];
-
-      const { data: prevResumen } = await sb
-        .from("caja_saldo_resumen")
-        .select("efectivo_saldo_total, pix_saldo_total, punto_br_saldo_total, pago_movil_saldo_total, banesco_pos_saldo_total, bs_efectivo_saldo_total, usd_saldo_total")
-        .eq("fecha", prev.fecha)
-        .maybeSingle();
-      if (!prevResumen) continue;
-
-      const update = {
-        efectivo_saldo_ant:    prevResumen.efectivo_saldo_total    || 0,
-        pix_saldo_ant:         prevResumen.pix_saldo_total         || 0,
-        punto_br_saldo_ant:    prevResumen.punto_br_saldo_total    || 0,
-        pago_movil_saldo_ant:  prevResumen.pago_movil_saldo_total  || 0,
-        banesco_pos_saldo_ant: prevResumen.banesco_pos_saldo_total || 0,
-        bs_efectivo_saldo_ant: prevResumen.bs_efectivo_saldo_total || 0,
-        usd_saldo_ant:         prevResumen.usd_saldo_total         || 0,
-        updated_at: new Date().toISOString(),
-      };
-      const { error: errUpd } = await sb
-        .from("caja_saldo")
-        .update(update)
-        .eq("id", curr.id);
-      if (!errUpd) actualizados++;
-    }
-
-    toast(`Reconciliación lista · ${actualizados} cierre(s) actualizado(s)`, 4000);
-    reload();
-  } finally {
-    _reconciliando = false;
-    if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+  // Traer todos los cierres ordenados desde la fecha
+  const { data: cierres, error } = await sb
+    .from("caja_saldo")
+    .select("id, fecha")
+    .gte("fecha", desde)
+    .order("fecha", { ascending: true });
+  if (error) { toast("Error: " + error.message, 4000); return; }
+  if (!cierres || cierres.length < 2) {
+    toast("Hace falta al menos 2 cierres consecutivos para reconciliar");
+    return;
   }
+
+  let actualizados = 0;
+  // Para cada par consecutivo, traer el saldo_total del anterior y pisar el siguiente
+  for (let i = 0; i < cierres.length - 1; i++) {
+    const prev = cierres[i];
+    const curr = cierres[i + 1];
+
+    const { data: prevResumen } = await sb
+      .from("caja_saldo_resumen")
+      .select("efectivo_saldo_total, pix_saldo_total, punto_br_saldo_total, pago_movil_saldo_total, banesco_pos_saldo_total, bs_efectivo_saldo_total, usd_saldo_total")
+      .eq("fecha", prev.fecha)
+      .maybeSingle();
+    if (!prevResumen) continue;
+
+    const update = {
+      efectivo_saldo_ant:    prevResumen.efectivo_saldo_total    || 0,
+      pix_saldo_ant:         prevResumen.pix_saldo_total         || 0,
+      punto_br_saldo_ant:    prevResumen.punto_br_saldo_total    || 0,
+      pago_movil_saldo_ant:  prevResumen.pago_movil_saldo_total  || 0,
+      banesco_pos_saldo_ant: prevResumen.banesco_pos_saldo_total || 0,
+      bs_efectivo_saldo_ant: prevResumen.bs_efectivo_saldo_total || 0,
+      usd_saldo_ant:         prevResumen.usd_saldo_total         || 0,
+      updated_at: new Date().toISOString(),
+    };
+    const { error: errUpd } = await sb
+      .from("caja_saldo")
+      .update(update)
+      .eq("id", curr.id);
+    if (!errUpd) actualizados++;
+  }
+
+  toast(`Reconciliación lista · ${actualizados} cierre(s) actualizado(s)`, 4000);
+  reload();
 }
 
 // ------------- Wire caja listeners (se llama desde init) -------------
