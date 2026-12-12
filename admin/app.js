@@ -2223,7 +2223,7 @@ async function cargarVinculosPagos(moeda) {
   } catch (e) { /* sin conexion: no molestar */ }
 })();
 
-const APP_BUILD = "2026-12-11.1";
+const APP_BUILD = "2026-12-11.2";
 
 if ("serviceWorker" in navigator) {
   let recargando = false;
@@ -2945,21 +2945,26 @@ async function fetchDiaCierreAutofill(fecha) {
   if (!dc) return null;
 
   // Gastos en efectivo R$ del día (lo que pagó la cajera en efectivo).
-  // Nota: oimira-caja envía dia_gasto sin forma_pago (NULL en BD) cuando sale del efectivo R$ de caja.
-  const { data: gastos } = await sb
+  // Importante: usar select("*") porque dia_gasto NO tiene columna forma_pago en el esquema actual;
+  // pedir una columna inexistente hacía que PostgREST devolviera data: null y dejara gastos = 0.
+  const { data: gastos, error: gastosErr } = await sb
     .from("dia_gasto")
-    .select("monto, moeda, forma_pago")
+    .select("*")
     .eq("dia_cierre_id", dc.id);
-  const gastosEfectivoRsRaw = (gastos || [])
+  const ve = Number(dc.ventas_efectivo_rs || 0);
+  const esBruto = ve > 0;
+  let gastosEfectivoRsRaw = (gastos || [])
     .filter(g => g.moeda === "R$" && (!g.forma_pago || g.forma_pago === "Dinheiro" || g.forma_pago === "Efectivo"))
     .reduce((s, g) => s + Number(g.monto || 0), 0);
+  // Respaldo defensivo (offline o error de lectura de dia_gasto): derivar de bruto - neto si existe diferencia positiva
+  if ((gastosErr || !gastos) && esBruto && dc.dinheiro_rs != null) {
+    gastosEfectivoRsRaw = Math.max(0, ve - Number(dc.dinheiro_rs));
+  }
 
   // ventas_efectivo_rs = venta bruta en efectivo (esquema actual).
   // dinheiro_rs = efectivo NETO (ventas_efectivo_rs - gastos R$).
   // Si existe ventas_efectivo_rs > 0, usamos venta bruta + gastos R$ (efAnt + efHoy - gastos = neto exacto).
   // Si es cierre legacy sin ventas_efectivo_rs, dinheiro_rs YA viene neto: dejamos gastos_efectivo_hoy = 0 para NO descontar dos veces.
-  const ve = Number(dc.ventas_efectivo_rs || 0);
-  const esBruto = ve > 0;
   const efectivoHoy = esBruto ? ve : Number(dc.dinheiro_rs || 0);
   const gastosEfectivoRs = esBruto ? Math.round(gastosEfectivoRsRaw * 100) / 100 : 0;
 
