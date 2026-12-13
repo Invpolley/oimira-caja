@@ -90,7 +90,8 @@ begin
     if exists (select 1 from oimira_caja.caja_saldo where fecha > new.fecha) then
       select * into prev from oimira_caja.caja_saldo_resumen where fecha < new.fecha order by fecha desc limit 1;
       select * into cur  from oimira_caja.caja_saldo_resumen where id = new.id;
-      if prev is not null and cur is not null then
+      -- (ojo: "record is not null" exige TODOS los campos no nulos; por eso se mira el id)
+      if prev.id is not null and cur.id is not null then
         perform oimira_caja.saldo_propagar(new.fecha,
           cur.efectivo_saldo_total    - prev.efectivo_saldo_total,
           cur.pix_saldo_total         - prev.pix_saldo_total,
