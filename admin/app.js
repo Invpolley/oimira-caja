@@ -2196,7 +2196,7 @@ async function cargarVinculosPagos(moeda) {
   } catch (e) { /* sin conexion: no molestar */ }
 })();
 
-const APP_BUILD = "2026-11-11.1";
+const APP_BUILD = "2026-12-13.1";
 
 if ("serviceWorker" in navigator) {
   let recargando = false;
@@ -2797,6 +2797,7 @@ async function cargarCierreCaja(fecha) {
 
   // 2. Datos de la cajera para esta fecha (auto-fill source)
   const autofill = await fetchDiaCierreAutofill(fecha);
+  CC_AUTOFILL = autofill;
   // 01/10/2026: cierre anterior para avisar si el saldo inicial no coincide (ej. R$ 207 restados dos veces el 30/09)
   CC_PREV = await fetchUltimoSaldo(fecha);
 
@@ -2869,6 +2870,17 @@ async function cargarCierreCaja(fecha) {
   if (autofill) renderAutofillHints(autofill);
   else clearAutofillHints();
 
+  // 13/12/2026: días que la cajera cerró y que no tienen cierre de caja entre el anterior y esta fecha
+  if (!existing && CC_PREV) {
+    const { data: huecos } = await sb.from("dia_cierre").select("fecha")
+      .gt("fecha", CC_PREV.fecha).lt("fecha", fecha).order("fecha");
+    if (huecos && huecos.length) {
+      banner.innerHTML += "<br>⚠️ <b>Faltan cierres de caja</b> de días que la cajera sí cerró: " +
+        huecos.map(h => fmtFecha(h.fecha)).join(", ") +
+        ". Su efectivo no entra al saldo hasta que hagas esos cierres (en orden).";
+    }
+  }
+
   recalcCC();
 }
 
@@ -2877,18 +2889,19 @@ async function cargarCierreCaja(fecha) {
 async function fetchDiaCierreAutofill(fecha) {
   const { data: dc } = await sb
     .from("dia_cierre")
-    .select("id, cajera, pix_rs, dinheiro_rs, debito_rs, pago_movil_bs, bs_efectivo_bs, usd_usd, transmitted_at")
+    .select("id, cajera, pix_rs, dinheiro_rs, ventas_efectivo_rs, debito_rs, pago_movil_bs, bs_efectivo_bs, usd_usd, transmitted_at")
     .eq("fecha", fecha)
     .maybeSingle();
   if (!dc) return null;
 
-  // Gastos en efectivo R$ del día (lo que pagó la cajera en efectivo)
+  // Gastos R$ del día (solo informativo). dia_gasto NO tiene columna forma_pago:
+  // pedirla hacía fallar la consulta.
   const { data: gastos } = await sb
     .from("dia_gasto")
-    .select("monto, moeda, forma_pago")
+    .select("monto, moeda")
     .eq("dia_cierre_id", dc.id);
-  const gastosEfectivoRs = (gastos || [])
-    .filter(g => g.moeda === "R$" && (g.forma_pago === "Dinheiro" || g.forma_pago === "Efectivo"))
+  const gastosRs = (gastos || [])
+    .filter(g => g.moeda === "R$")
     .reduce((s, g) => s + Number(g.monto || 0), 0);
 
   // Banesco POS no tiene columna dedicada; viene en forma_pago_extra
@@ -2900,18 +2913,34 @@ async function fetchDiaCierreAutofill(fecha) {
     .filter(e => (e.nombre || "").trim().toLowerCase() === "banesco pos")
     .reduce((s, e) => s + Number(e.monto || 0), 0);
 
+  // 13/12/2026 — REGLA ÚNICA del efectivo (evita los dos errores conocidos):
+  //   dinheiro_rs = venta efectivo bruta − gastos R$ (la cajera ya los descontó).
+  //   efectivo_hoy = dinheiro_rs y gastos_efectivo_hoy = 0  → los gastos se restan UNA vez.
+  //   ✗ neto + gastos  → resta los gastos dos veces (11/12/2026, R$ 3.535).
+  //   ✗ bruto sin gastos → toma la venta como efectivo sin descontar gastos (error anterior).
   return {
     cajera: dc.cajera || null,
     transmitted: !!dc.transmitted_at,
     efectivo_hoy:        Number(dc.dinheiro_rs || 0),
+    efectivo_neto:       Number(dc.dinheiro_rs || 0),
+    venta_efectivo:      Number(dc.ventas_efectivo_rs || 0),
+    gastos_rs_info:      Math.round(gastosRs * 100) / 100,
     pix_hoy:             Number(dc.pix_rs || 0),
     punto_br_hoy:        Number(dc.debito_rs || 0),
     pago_movil_hoy:      Number(dc.pago_movil_bs || 0),
     bs_efectivo_hoy:     Number(dc.bs_efectivo_bs || 0),
     banesco_pos_hoy:     banescoPos,
     usd_hoy:             Number(dc.usd_usd || 0),
-    gastos_efectivo_hoy: gastosEfectivoRs,
+    gastos_efectivo_hoy: 0,
   };
+}
+
+// Efectivo que entra a la caja según la regla única: hoy − gastos debe ser el neto de la cajera.
+// Devuelve null si cuadra (o no hay cierre de cajera), o la diferencia en R$.
+function ccDiferenciaEfectivo(af, efHoy, gas) {
+  if (!af) return null;
+  const dif = Math.round(((Number(efHoy) || 0) - (Number(gas) || 0) - af.efectivo_neto) * 100) / 100;
+  return Math.abs(dif) > 0.009 ? dif : null;
 }
 
 function renderAutofillHints(af) {
@@ -2919,7 +2948,9 @@ function renderAutofillHints(af) {
   const status = af.transmitted ? "" : " (borrador)";
   const hints = {
     cc_efectivo_hint:        `💡 ${who} reportó R$ ${fmtN(af.efectivo_hoy)}${status}`,
-    cc_gastos_efectivo_hint: `💡 Gastos efectivo registrados: R$ ${fmtN(af.gastos_efectivo_hoy)}`,
+    cc_gastos_efectivo_hint: af.venta_efectivo > 0
+      ? `💡 Venta efectivo R$ ${fmtN(af.venta_efectivo)} − gastos R$ ${fmtN(af.gastos_rs_info)} = R$ ${fmtN(af.efectivo_neto)} (los gastos ya vienen descontados: dejá 0 aquí)`
+      : `💡 Gastos R$ ${fmtN(af.gastos_rs_info)} ya descontados por la cajera: dejá 0 aquí`,
     cc_pix_hint:             `💡 ${who} reportó R$ ${fmtN(af.pix_hoy)}${status}`,
     cc_puntobr_hint:         `💡 ${who} reportó R$ ${fmtN(af.punto_br_hoy)}${status}`,
     cc_pago_movil_hint:      `💡 ${who} reportó Bs ${fmtN(af.pago_movil_hoy)}${status}`,
@@ -2959,6 +2990,7 @@ async function resyncDesdeCajera() {
 
 // ⚠️ Aviso: saldo inicial distinto al cierre anterior (01/10/2026, pedido de Polley)
 let CC_PREV = null;
+let CC_AUTOFILL = null; // lo que reportó la cajera para la fecha abierta (13/12/2026)
 const CC_ANT_CAMPOS = [
   ["cc_efectivo_ant", "efectivo_saldo_total", "💵 Efectivo R$", "R$"],
   ["cc_pix_ant", "pix_saldo_total", "PIX", "R$"],
@@ -3069,62 +3101,27 @@ async function guardarCierreCaja() {
         difsAnt.map(d => `${d.nombre}: diferencia ${d.dif > 0 ? "+" : ""}${fmtMoeda(d.dif, d.m)}`).join("\n") +
         "\n\n¿Guardar igual?")) return;
 
+    // 13/12/2026: el efectivo debe cuadrar con el neto de la cajera (hoy − gastos = neto).
+    const difEf = ccDiferenciaEfectivo(CC_AUTOFILL, payload.efectivo_hoy, payload.gastos_efectivo_hoy);
+    if (difEf !== null && !confirm(
+        "⚠️ El efectivo no cuadra con el cierre de la cajera:\n\n" +
+        `Efectivo hoy ${fmtR(payload.efectivo_hoy)} − gastos ${fmtR(payload.gastos_efectivo_hoy)} = ${fmtR(payload.efectivo_hoy - payload.gastos_efectivo_hoy)}\n` +
+        `La cajera dejó ${fmtR(CC_AUTOFILL.efectivo_neto)} (ya con los gastos descontados)\n` +
+        `Diferencia: ${difEf > 0 ? "+" : ""}${fmtR(difEf)}\n\n` +
+        "Si copiaste el efectivo de la cajera, los gastos van en 0.\n¿Guardar igual?")) return;
+
     const { error } = await sb.from("caja_saldo").upsert(payload, { onConflict: "fecha" });
     if (error) { toast("Error: " + error.message, 4000); return; }
 
-    // Propagar el nuevo saldo total al saldo_ant del día siguiente (si existe).
-    // Sin esto, editar un cierre viejo deja el día siguiente con un saldo_ant huérfano.
-    const propagado = await propagarSaldoAlDiaSiguiente(payload.fecha);
-
-    toast(propagado
-      ? "Cierre guardado · saldo del día siguiente recalculado"
-      : "Cierre de caja guardado");
+    // 13/12/2026: los días siguientes se recalculan solos en la base (trigger
+    // trg_saldo_propagar), también al cargar o borrar retiros de días pasados.
+    toast("Cierre de caja guardado");
     closeModal("modalCierreCaja");
     reload();
   } finally {
     btn.disabled = false;
     btn.textContent = _origLabel;
   }
-}
-
-// Recalcula el saldo_ant del cierre del día SIGUIENTE (si existe), usando
-// el saldo_total recién calculado del día que acabamos de guardar.
-// Devuelve true si propagó algo, false si no había día siguiente.
-async function propagarSaldoAlDiaSiguiente(fecha) {
-  // 1. Traer los saldos totales de HOY desde la view (descontados retiros)
-  const { data: hoy, error: errHoy } = await sb
-    .from("caja_saldo_resumen")
-    .select("efectivo_saldo_total, pix_saldo_total, punto_br_saldo_total, pago_movil_saldo_total, banesco_pos_saldo_total, bs_efectivo_saldo_total, usd_saldo_total")
-    .eq("fecha", fecha)
-    .maybeSingle();
-  if (errHoy || !hoy) return false;
-
-  // 2. Cierre del día SIGUIENTE
-  const { data: sig, error: errSig } = await sb
-    .from("caja_saldo")
-    .select("id, fecha")
-    .gt("fecha", fecha)
-    .order("fecha", { ascending: true })
-    .limit(1);
-  if (errSig || !sig || !sig.length) return false;
-
-  // 3. Propagar los 7 saldos
-  const update = {
-    efectivo_saldo_ant:    hoy.efectivo_saldo_total    || 0,
-    pix_saldo_ant:         hoy.pix_saldo_total         || 0,
-    punto_br_saldo_ant:    hoy.punto_br_saldo_total    || 0,
-    pago_movil_saldo_ant:  hoy.pago_movil_saldo_total  || 0,
-    banesco_pos_saldo_ant: hoy.banesco_pos_saldo_total || 0,
-    bs_efectivo_saldo_ant: hoy.bs_efectivo_saldo_total || 0,
-    usd_saldo_ant:         hoy.usd_saldo_total         || 0,
-    updated_at: new Date().toISOString(),
-  };
-  const { error: errUpd } = await sb
-    .from("caja_saldo")
-    .update(update)
-    .eq("id", sig[0].id);
-  if (errUpd) { console.warn("Propagación falló:", errUpd); return false; }
-  return true;
 }
 
 // ------------- Retiro (flujo paso-a-paso) -------------
@@ -3335,6 +3332,15 @@ async function guardarRetiro() {
 
   const fecha = $("rt_fecha").value;
 
+  // 13/12/2026: aviso si ya hay un retiro igual (misma fecha, caja y monto) cargado hace menos de 5 min
+  const { data: parecidos } = await sb.from("caja_retiro")
+    .select("id, nota, destino, created_at")
+    .eq("fecha", fecha).eq("canal", canal).eq("monto", monto)
+    .gte("created_at", new Date(Date.now() - 5 * 60 * 1000).toISOString());
+  if (parecidos && parecidos.length && !confirm(
+      `⚠️ Ya registraste un retiro de ${fmtMoeda(monto, moeda)} en ${canalLabel(canal)} para esta fecha hace un momento` +
+      (parecidos[0].nota ? ` ("${parecidos[0].nota}")` : "") + ".\n\n¿Es otro retiro distinto? Aceptar = guardar este también")) return;
+
   // Buscar caja_saldo_id del día (si existe) para vincular
   let caja_saldo_id = null;
   const { data: found } = await sb.from("caja_saldo").select("id").eq("fecha", fecha).limit(1);
@@ -3376,14 +3382,9 @@ async function guardarRetiro() {
     }
   }
 
-  // Si el retiro está vinculado a un cierre, propagar el saldo recalculado
-  // al día siguiente automáticamente.
-  let propagado = false;
-  if (caja_saldo_id) propagado = await propagarSaldoAlDiaSiguiente(fecha);
-
-    toast(propagado
-      ? `Retiro registrado · saldo del día siguiente recalculado`
-      : `Retiro de ${fmtMoeda(monto, moeda)} registrado`);
+  // 13/12/2026: los saldos de los días siguientes se recalculan en la base
+  // (trigger trg_retiro_propagar), aunque el retiro sea de un día sin cierre.
+    toast(`Retiro de ${fmtMoeda(monto, moeda)} registrado`);
     closeModal("modalRetiro");
     reload();
   } finally {
@@ -3594,7 +3595,6 @@ function abrirIngresarDinero() {
     try {
       const { data, error } = await sbPagos.rpc("caja_ingresar", { p_token: localStorage.getItem("oimira_admin_token"), p_fecha: fecha, p_canal: canal, p_monto: monto, p_nota: nota });
       if (error) throw error;
-      await propagarSaldoAlDiaSiguiente(fecha);
       toast(`✅ Ingresado ${fmtMoeda(monto, data.moeda)} a ${canalLabel(canal)}`, 5000);
       cerrar(); reload();
     } catch (e) { toast("No se ingresó: " + (e.message || e), 6000); btn.disabled = false; btn.textContent = "Ingresar"; }
